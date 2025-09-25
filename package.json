@@ -9,14 +9,23 @@
     "dev": "nodemon server.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
-  "keywords": ["game", "math", "multiplayer", "realtime"],
+  "keywords": [
+    "game",
+    "math",
+    "multiplayer",
+    "realtime"
+  ],
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "express": "^4.18.2",
-    "socket.io": "^4.7.4",
+    "@types/howler": "^2.2.12",
     "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "framer-motion": "^12.23.22",
+    "howler": "^2.2.4",
+    "lucide-react": "^0.544.0",
     "redis": "^4.6.10",
+    "socket.io": "^4.7.4",
     "uuid": "^9.0.1"
   },
   "devDependencies": {

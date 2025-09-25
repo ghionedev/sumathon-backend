@@ -83,23 +83,28 @@ export class GameManager {
    * @param {string} roomCode 
    */
   async sendNextQuestion(roomCode) {
+    console.log(`📝 Starting sendNextQuestion for room: ${roomCode}`);
     const room = await this.roomManager.getRoom(roomCode);
-    if (!room || room.gameState !== 'playing') return;
+    if (!room || room.gameState !== 'playing') {
+      console.log(`❌ Room not found or not playing: ${roomCode}, state: ${room?.gameState}`);
+      return;
+    }
 
     // Check if game is finished
     if (room.questionsAnswered >= room.gameSettings.questionsPerGame) {
+      console.log(`🏁 Game finished for room: ${roomCode}`);
       await this.endGame(roomCode);
       return;
     }
 
+    console.log(`🎲 Generating question for room: ${roomCode}`);
     const question = this.generateQuestion();
     room.currentQuestion = question;
     room.currentQuestionIndex = (room.currentQuestionIndex || 0) + 1;
 
     await this.roomManager.updateRoom(roomCode, room);
 
-    // Send question to all players
-    this.io.to(roomCode).emit('new-question', {
+    const questionData = {
       question: {
         id: question.id,
         problem: question.problem,
@@ -107,7 +112,12 @@ export class GameManager {
         totalQuestions: room.gameSettings.questionsPerGame
       },
       timeLimit: room.gameSettings.timePerQuestion
-    });
+    };
+
+    console.log(`📤 Sending question to room ${roomCode}:`, questionData);
+
+    // Send question to all players
+    this.io.to(roomCode).emit('new-question', questionData);
 
     console.log(`📝 Question sent to room ${roomCode}: ${question.problem} = ${question.answer}`);
 
@@ -117,6 +127,7 @@ export class GameManager {
     }, room.gameSettings.timePerQuestion);
 
     this.gameTimers.set(`${roomCode}:${question.id}`, timer);
+    console.log(`⏰ Timer set for room ${roomCode}, question ${question.id}`);
   }
 
   /**
@@ -149,29 +160,66 @@ export class GameManager {
   }
 
   /**
+   * Calculates points based on response time and adds randomness
+   * @param {number} responseTimeMs - Time taken to answer in milliseconds
+   * @param {number} maxTimeMs - Maximum time allowed for the question
+   * @returns {number} Points earned
+   */
+  calculateDynamicPoints(responseTimeMs, maxTimeMs = 30000) {
+    // Calculate time-based percentage (faster = higher percentage)
+    const timePercentage = Math.max(0, (maxTimeMs - responseTimeMs) / maxTimeMs);
+    
+    // Define point ranges based on response speed
+    let pointRange;
+    if (timePercentage >= 0.8) { // 0-6 seconds (Ultra Fast)
+      pointRange = { min: 180, max: 250 };
+    } else if (timePercentage >= 0.6) { // 6-12 seconds (Fast)
+      pointRange = { min: 120, max: 180 };
+    } else if (timePercentage >= 0.4) { // 12-18 seconds (Good)
+      pointRange = { min: 80, max: 120 };
+    } else if (timePercentage >= 0.2) { // 18-24 seconds (Average)
+      pointRange = { min: 40, max: 80 };
+    } else { // 24-30 seconds (Slow)
+      pointRange = { min: 10, max: 40 };
+    }
+    
+    // Add randomness within the range
+    const randomPoints = Math.floor(Math.random() * (pointRange.max - pointRange.min + 1)) + pointRange.min;
+    
+    console.log(`⚡ Points calculation - Time: ${responseTimeMs}ms (${(timePercentage * 100).toFixed(1)}%), Range: ${pointRange.min}-${pointRange.max}, Awarded: ${randomPoints}`);
+    
+    return randomPoints;
+  }
+
+  /**
    * Submits an answer for validation
    * @param {string} roomCode 
    * @param {string} playerId 
    * @param {string} playerName 
    * @param {number} answer 
    * @param {string} questionId 
+   * @param {number} responseTime - Time taken to respond in milliseconds
+   * @returns {Object} Result object with isCorrect flag
    */
-  async submitAnswer(roomCode, playerId, playerName, answer, questionId) {
+  async submitAnswer(roomCode, playerId, playerName, answer, questionId, responseTime = null) {
     const room = await this.roomManager.getRoom(roomCode);
     if (!room || room.gameState !== 'playing' || !room.currentQuestion) {
-      return;
+      return { isCorrect: false, reason: 'invalid-state' };
     }
 
     // Check if this is the current question
     if (room.currentQuestion.id !== questionId) {
-      return;
+      return { isCorrect: false, reason: 'wrong-question' };
     }
 
     const isCorrect = parseInt(answer) === room.currentQuestion.answer;
 
     if (isCorrect) {
-      // First correct answer gets points
-      const points = 100;
+      // Calculate dynamic points based on response time
+      const points = responseTime !== null 
+        ? this.calculateDynamicPoints(responseTime) 
+        : 100; // Fallback for legacy calls
+      
       const player = room.players.find(p => p.id === playerId);
       if (player) {
         player.score += points;
@@ -194,6 +242,7 @@ export class GameManager {
         playerName,
         answer: room.currentQuestion.answer,
         points,
+        responseTime,
         players: room.players.sort((a, b) => b.score - a.score)
       });
 
@@ -203,6 +252,11 @@ export class GameManager {
       setTimeout(() => {
         this.sendNextQuestion(roomCode);
       }, 2000);
+
+      return { isCorrect: true, points };
+    } else {
+      console.log(`❌ ${playerName} answered incorrectly: ${room.currentQuestion.problem} = ${answer} (correct: ${room.currentQuestion.answer})`);
+      return { isCorrect: false, correctAnswer: room.currentQuestion.answer };
     }
   }
 

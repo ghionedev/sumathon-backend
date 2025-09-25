@@ -11,7 +11,7 @@ const app = express();
 const server = createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: "http://localhost:5173", // Vite default port
+    origin: ["http://localhost:5173", "http://localhost:5174"], // Vite ports
     methods: ["GET", "POST"]
   }
 });
@@ -68,9 +68,12 @@ io.on('connection', (socket) => {
       socket.roomCode = roomCode;
       socket.playerName = playerName;
 
+      // Find the updated player data (with isHost property if applicable)
+      const updatedPlayer = room.players.find(p => p.id === socket.id);
+
       // Notify all players in room
       io.to(roomCode).emit('player-joined', {
-        player: { id: socket.id, name: playerName, score: 0 },
+        player: updatedPlayer,
         players: room.players,
         roomCode: roomCode
       });
@@ -98,8 +101,15 @@ io.on('connection', (socket) => {
       socket.roomCode = roomCode;
       socket.playerName = playerName;
 
+      // Get the updated room data to send back the host information
+      const room = await roomManager.getRoom(roomCode);
+
       console.log('About to emit room-created event');
-      socket.emit('room-created', { roomCode });
+      socket.emit('room-created', { 
+        roomCode,
+        players: room.players,
+        gameStatus: room.gameState
+      });
       console.log(`🏠 Room ${roomCode} created by ${playerName}`);
     } catch (error) {
       console.error('Error creating room:', error);
@@ -109,16 +119,45 @@ io.on('connection', (socket) => {
 
   // Start game
   socket.on('start-game', async () => {
+    console.log(`🎮 Start game requested by ${socket.playerName} in room ${socket.roomCode}`);
     if (socket.roomCode) {
-      await gameManager.startGame(socket.roomCode);
+      try {
+        await gameManager.startGame(socket.roomCode);
+        console.log(`✅ Game started successfully in room ${socket.roomCode}`);
+      } catch (error) {
+        console.error(`❌ Error starting game in room ${socket.roomCode}:`, error);
+        socket.emit('error', { message: error.message });
+      }
+    } else {
+      console.log(`❌ No room code for player ${socket.playerName}`);
     }
   });
 
   // Submit answer
   socket.on('submit-answer', async (data) => {
-    const { answer, questionId } = data;
+    const { answer, questionId, responseTime } = data;
     if (socket.roomCode) {
-      await gameManager.submitAnswer(socket.roomCode, socket.id, socket.playerName, answer, questionId);
+      const result = await gameManager.submitAnswer(socket.roomCode, socket.id, socket.playerName, answer, questionId, responseTime);
+      
+      // Si la respuesta es incorrecta, emitir evento para el chat
+      if (result && !result.isCorrect) {
+        io.to(socket.roomCode).emit('wrong-answer', {
+          playerName: socket.playerName,
+          answer: answer
+        });
+      }
+    }
+  });
+
+  // Chat messages
+  socket.on('chat-message', (data) => {
+    const { roomCode, playerName, message } = data;
+    if (socket.roomCode === roomCode) {
+      io.to(roomCode).emit('chat-message', {
+        playerName,
+        message,
+        timestamp: new Date().toISOString()
+      });
     }
   });
 
@@ -135,6 +174,16 @@ io.on('connection', (socket) => {
       console.log(`👋 ${socket.playerName} left room ${socket.roomCode}`);
     }
     console.log(`🔌 Player disconnected: ${socket.id}`);
+  });
+});
+
+// Test endpoint to check if server is working
+app.get('/test', (req, res) => {
+  res.json({ 
+    status: 'OK', 
+    message: 'Sumathon.io backend is working!',
+    timestamp: new Date().toISOString(),
+    activeRooms: roomManager.rooms.size
   });
 });
 

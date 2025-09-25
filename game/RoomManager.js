@@ -19,9 +19,16 @@ export class RoomManager {
     const roomCode = this.generateRoomCode();
     console.log('Generated room code:', roomCode);
     
+    // Mark the creator as host
+    const hostPlayer = {
+      ...creator,
+      isHost: true
+    };
+    
     const room = {
       code: roomCode,
-      players: [creator],
+      players: [hostPlayer],
+      hostId: creator.id,
       gameState: 'waiting', // waiting, playing, finished
       createdAt: new Date(),
       currentQuestion: null,
@@ -75,7 +82,12 @@ export class RoomManager {
     // Check if player already in room
     const existingPlayer = room.players.find(p => p.id === player.id);
     if (!existingPlayer) {
-      room.players.push(player);
+      // Mark player as host only if they are the first player and the hostId matches
+      const playerToAdd = {
+        ...player,
+        isHost: player.id === room.hostId
+      };
+      room.players.push(playerToAdd);
       await this.updateRoom(roomCode, room);
     }
 
